@@ -126,7 +126,11 @@ const store={
  async putP(p,old){
   if(cloud){if(old&&old!==p.barcode)await F.deleteDoc(F.doc(db,'products',old));return F.setDoc(F.doc(db,'products',p.barcode),p)}
   const i=S.products.findIndex(x=>x.barcode===(old||p.barcode));i>=0?S.products[i]=p:S.products.unshift(p);this.saveL()},
- async bulkP(l){if(cloud){for(let i=0;i<l.length;i+=400){const b=F.writeBatch(db);l.slice(i,i+400).forEach(p=>b.set(F.doc(db,'products',p.barcode),p));await b.commit()}return}const m=new Map(S.products.map(p=>[p.barcode,p]));l.forEach(p=>m.set(p.barcode,p));S.products=[...m.values()];this.saveL()},
+ async bulkP(l,cb){cb=cb||(()=>{});
+  if(cloud){const ch=[];for(let i=0;i<l.length;i+=450)ch.push(l.slice(i,i+450));let done=0,idx=0;
+   const run=async()=>{while(idx<ch.length){const c=ch[idx++],b=F.writeBatch(db);c.forEach(p=>b.set(F.doc(db,'products',p.barcode),p));await b.commit();done+=c.length;cb(done,l.length)}};
+   await Promise.all([run(),run(),run(),run()]);return}
+  const m=new Map(S.products.map(p=>[p.barcode,p]));l.forEach(p=>m.set(p.barcode,p));S.products=[...m.values()];this.saveL();cb(l.length,l.length)},
  async delP(c){if(cloud)return F.deleteDoc(F.doc(db,'products',c));S.products=S.products.filter(p=>p.barcode!==c);this.saveL()},
  async putE(e){if(cloud)return F.setDoc(F.doc(db,'counts',e.id),e);const i=S.entries.findIndex(x=>x.id===e.id);i>=0?S.entries[i]=e:S.entries.unshift(e);this.saveL()},
  async delE(id){if(cloud)return F.deleteDoc(F.doc(db,'counts',id));S.entries=S.entries.filter(e=>e.id!==id);this.saveL()},
@@ -201,24 +205,32 @@ function printMenu(only){
   b.querySelector('#ly').onclick=e=>{if(e.target.dataset.v){ly=e.target.dataset.v;draw()}};
   b.querySelector('#go').onclick=()=>{$('#dlg').hidden=true;buildPv(L[sc],c,r)}};
  draw()}
-function buildPv(list,cols,rows){
- const pv=$('#pv'),per=cols*rows,cw=(210-12)/cols,ch=(297-12)/rows,qs=Math.max(40,Math.floor(Math.min(cw-6,ch-13)*3.78));
- pv.innerHTML=`<div class='pvbar'><b>${list.length} ملصق · ${Math.ceil(list.length/per)} ورقة A4</b><span><button class='btn sm ok' id='pvP'>🖨 طباعة</button> <button class='btn sm ghost' id='pvX'>✕ إغلاق</button></span></div><div class='pvw'></div>`;
- const w=pv.querySelector('.pvw');
- for(let i=0;i<list.length;i+=per){const pg=document.createElement('div');pg.className='pg';pg.style.gridTemplateColumns=`repeat(${cols},1fr)`;pg.style.gridTemplateRows=`repeat(${rows},${ch}mm)`;
-  list.slice(i,i+per).forEach(p=>{const d=document.createElement('div');d.className='lb';const q=qrNode(p.barcode,qs*2);q.querySelectorAll('img,canvas').forEach(x=>{x.style.width=x.style.height=qs+'px'});d.append(q);d.insertAdjacentHTML('beforeend',`<b>${esc(p.barcode)}</b><span dir='auto'>${esc(p.name)}</span>`);pg.append(d)});
-  w.append(pg)}
+async function buildPv(list,cols,rows){
+ const pv=$('#pv'),per=cols*rows,cw=(210-12)/cols,ch=(297-12)/rows,qs=Math.max(40,Math.floor(Math.min(cw-6,ch-13)*3.78)),px=Math.min(qs*2,360),pages=Math.ceil(list.length/per);
+ pv.innerHTML=`<div class='pvbar'><b id='pvT'>جاري تجهيز ${list.length} ملصق…</b><span><button class='btn sm ok' id='pvP' disabled>🖨 طباعة</button> <button class='btn sm ghost' id='pvX'>✕ إغلاق</button></span></div><div class='pvw'></div>`;
+ const w=pv.querySelector('.pvw');let stop=false;
+ $('#pvX').onclick=()=>{stop=true;pv.hidden=true};
  document.documentElement.style.setProperty('--z',Math.min(1,(innerWidth-20)/794));pv.hidden=false;pv.scrollTop=0;
- $('#pvP').onclick=()=>print();$('#pvX').onclick=()=>pv.hidden=true}
+ let k=0;
+ for(let i=0;i<list.length&&!stop;i+=per){const pg=document.createElement('div');pg.className='pg';pg.style.gridTemplateColumns=`repeat(${cols},1fr)`;pg.style.gridTemplateRows=`repeat(${rows},${ch}mm)`;w.append(pg);
+  for(const p of list.slice(i,i+per)){const d=document.createElement('div');d.className='lb';const q=qrNode(p.barcode,px);q.querySelectorAll('img,canvas').forEach(x=>{x.style.width=x.style.height=qs+'px'});d.append(q);d.insertAdjacentHTML('beforeend',`<b>${esc(p.barcode)}</b><span dir='auto'>${esc(p.name)}</span>`);pg.append(d);
+   if(++k%10===0){$('#pvT').textContent=`جاري التجهيز ${k} / ${list.length}`;await new Promise(r=>requestAnimationFrame(r))}}}
+ if(stop)return;
+ $('#pvT').textContent=`${list.length} ملصق · ${pages} ورقة A4`;$('#pvP').disabled=false;$('#pvP').onclick=()=>print()}
 $('#lbl').onclick=()=>printMenu();
 /* ---------- استيراد Excel / CSV ---------- */
+const tick=()=>new Promise(r=>requestAnimationFrame(()=>setTimeout(r,0)));
+function prog(title,sub){const b=dlg(`<h2>${title}</h2><div class='mut'>${esc(sub||'')}</div><div style='text-align:center;font-size:36px;font-weight:800;color:var(--pri);margin:12px 0' id='pgn'>0%</div><div class='bar'><i id='pgb' style='width:0'></i></div><div class='mut' id='pgt' style='text-align:center;margin-top:6px'></div>`);$('#dlg').onclick=null;
+ return {set(p,t){const n=b.querySelector('#pgn');if(!n)return;n.textContent=p+'%';b.querySelector('#pgb').style.width=p+'%';b.querySelector('#pgt').textContent=t||''}}}
 $('#imp').onclick=()=>$('#file').click();
 $('#file').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
- try{const wb=XLSX.read(await f.arrayBuffer(),{type:'array',raw:true});
+ const P=prog('📥 جاري قراءة الملف…',f.name);P.set(10,'جاري تحميل الملف…');await tick();
+ try{const buf=await f.arrayBuffer();P.set(30,'جاري قراءة الصفوف…');await tick();const wb=XLSX.read(buf,{type:'array',raw:true,sheetRows:20001});P.set(65,'جاري البحث عن عمودي Item و Description…');await tick();
   const norm=x=>String(x??'').replace(/\ufeff/g,'').toLowerCase().replace(/\s+/g,' ').trim();
   const BC=/^(item|item no\.?|item #|item code|item id|barcode|bar code|code|sku|upc|ean|باركود|بار كود|الباركود|كود|الكود|كود الصنف|رقم الصنف)$/;
   const NM1=/^(description|item description|desc\.?|name|item name|product name|product|اسم المنتج|اسم الصنف|الوصف|وصف|بيان|البيان|المنتج|الصنف|اسم)$/,NM2=/description|desc|name|اسم|وصف|بيان|منتج/;
-  const sheets=wb.SheetNames.map(s=>({s,rows:XLSX.utils.sheet_to_json(wb.Sheets[s],{header:1,raw:true,defval:''}).filter(r=>r.some(c=>String(c).trim()))}));
+  const lim=ws=>{try{const r=XLSX.utils.decode_range(ws['!ref']);r.e.c=Math.min(r.e.c,39);r.e.r=Math.min(r.e.r,20000);ws['!ref']=XLSX.utils.encode_range(r)}catch(e){}return ws};
+  const sheets=wb.SheetNames.slice(0,5).map(s=>({s,rows:XLSX.utils.sheet_to_json(lim(wb.Sheets[s]),{header:1,raw:true,defval:''}).filter(r=>r.some(c=>String(c).trim()))}));
   let hit=null;
   for(const sh of sheets){if(hit)break;for(let i=0;i<Math.min(20,sh.rows.length)&&!hit;i++){const h=sh.rows[i].map(norm),b=h.findIndex(x=>BC.test(x));if(b<0)continue;let n=h.findIndex((x,j)=>j!==b&&NM1.test(x));if(n<0)n=h.findIndex((x,j)=>j!==b&&NM2.test(x));if(n>=0)hit={rows:sh.rows,s:sh.s,b,n,st:i+1,how:'h'}}}
   if(!hit){const sh=sheets[0]||{rows:[],s:''},smp=sh.rows.slice(0,50),cols=Math.max(0,...smp.map(r=>r.length));let best=-1,bc=0,bn=-1,bt=0;
@@ -231,8 +243,8 @@ $('#file').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)
   const all=[...map.values()],nw=all.filter(p=>!find(p.barcode)),up=all.filter(p=>{const o=find(p.barcode);return o&&o.name!==p.name}),go=[...nw,...up];
   const bx=dlg(`<h2>📥 استيراد المنتجات</h2><div class="mut" style="margin-bottom:10px">${esc(f.name)} — ${rows.length-st} صف<br>الشيت «${esc(hit.s)}» · الباركود: عمود ${XLSX.utils.encode_col(bi)} · الاسم: عمود ${XLSX.utils.encode_col(ni)}${hit.how==='c'?' (اكتشفتهما من المحتوى)':''}</div><div class="stats"><div class="stat"><b>${nw.length}</b><span>منتج جديد</span></div><div class="stat"><b>${up.length}</b><span>تحديث اسم</span></div><div class="stat"><b>${bad}</b><span>صف مرفوض</span></div></div>${dup?`<div class="mut">تم دمج ${dup} باركود مكرر داخل الملف.</div>`:''}${nw.slice(0,4).map(p=>`<div class="item"><div class="t">${esc(p.name)}<small>${esc(p.barcode)}</small></div></div>`).join('')}${go.length?'':'<p>لا يوجد جديد للاستيراد. تأكد أن العمود الأول للباركود والثاني للاسم.</p>'}<div class="row" style="margin-top:12px">${go.length?`<button class="btn ok" id="y">استيراد (${go.length})</button>`:''}<button class="btn ghost" id="n">إلغاء</button></div>`);
   bx.querySelector('#n').onclick=()=>$('#dlg').hidden=true;
-  const y=bx.querySelector('#y');if(y)y.onclick=async()=>{y.disabled=true;y.textContent='جارٍ الاستيراد…';await store.bulkP(go);$('#dlg').hidden=true;toast('تم استيراد '+go.length+' منتج');render()}
- }catch(err){console.error(err);toast('تعذر قراءة الملف — استخدم xlsx أو csv','err')}};
+  const y=bx.querySelector('#y');if(y)y.onclick=async()=>{if(cloud&&!navigator.onLine){toast('لا يوجد اتصال بالإنترنت','err');return}const t0=Date.now(),P2=prog('💾 جاري حفظ المنتجات…',go.length+' منتج');await tick();try{await store.bulkP(go,(d,t)=>P2.set(Math.round(d/t*100),'تم حفظ '+d+' من '+t));P2.set(100,'✅ تم استيراد '+go.length+' منتج في '+((Date.now()-t0)/1000).toFixed(1)+' ثانية');render();setTimeout(()=>$('#dlg').hidden=true,2000)}catch(err){console.error(err);P2.set(0,'⚠️ فشل الحفظ: '+(err.code||err.message))}}
+ }catch(err){console.error(err);$('#dlg').hidden=true;toast('تعذر قراءة الملف — استخدم xlsx أو csv','err')}};
 $('#rst').onclick=()=>{const b=dlg(`<h2>تصفير الجرد؟</h2><p>سيتم حذف كل عمليات الجرد المسجلة (${S.entries.length}). المنتجات لن تتأثر.</p><div class="row"><button class="btn red" id="y">نعم، صفّر</button><button class="btn ghost" id="n">إلغاء</button></div>`);b.querySelector('#n').onclick=()=>$('#dlg').hidden=true;b.querySelector('#y').onclick=async()=>{await store.clearE();$('#dlg').hidden=true;render()}};
 /* ---------- التنقل والعرض ---------- */
 function renderW(){$('#recent').innerHTML=S.entries.slice(0,12).map(e=>`<div class="item"><div class="t">${esc(e.name)}<small>${esc(e.barcode)} · ${new Date(e.ts).toLocaleTimeString('ar-EG',{hour:'2-digit',minute:'2-digit'})}</small></div><span class="qty">${e.qty}</span><button class="btn ghost sm" data-e="${e.id}">✏️</button></div>`).join('')||'<div class="mut">لم يتم جرد أي منتج بعد — ابدأ بمسح أول QR 👆</div>'}
