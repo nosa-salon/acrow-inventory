@@ -23,7 +23,7 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
 [hidden]{display:none!important}
 header{position:sticky;top:env(safe-area-inset-top,0px);z-index:20;display:flex;justify-content:space-between;align-items:center;padding:12px 16px;background:#fff;color:#191449;box-shadow:0 2px 14px #19144922}header::after{content:"";position:absolute;inset:auto 0 0;height:3px;background:linear-gradient(270deg,#c0252b,#c0252b00)}.logo{height:40px;width:auto;display:block}
 .brand b{font-size:22px;font-weight:800;letter-spacing:1px}.brand b i{color:#ff5a64;font-style:normal}.brand small{display:block;font-size:10px;opacity:.75;margin-top:-4px}
-.badge{font-size:11px;background:#19144912;color:#191449;border-radius:99px;padding:5px 11px;font-weight:600}
+.badge{max-width:55%;text-align:center;line-height:1.3;font-size:11px;background:#19144912;color:#191449;border-radius:99px;padding:5px 11px;font-weight:600}
 main{max-width:920px;margin:0 auto;padding:14px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px;margin-bottom:12px;box-shadow:var(--sh)}
 h2{margin:0 0 12px;font-size:17px;font-weight:800}h3{margin:0;font-size:15px}
@@ -118,7 +118,7 @@ const tot=()=>{const m={};S.entries.forEach(e=>m[e.barcode]=(m[e.barcode]||0)+e.
 /* ---------- طبقة البيانات: محلي أو Firebase ---------- */
 const store={
  async init(){
-  if(FB){try{await fbInit();cloud=true;return}catch(e){console.error(e);toast('تعذر الاتصال بـ Firebase — تم التحويل للوضع المحلي','err')}}
+  if(FB){try{await fbInit();cloud=true;return}catch(e){console.error(e);window.fbErr=e.code||e.message||String(e);toast('تعذر الاتصال بـ Firebase: '+window.fbErr,'err')}}
   S.products=LS.get('ac_p',null)||SEED.map(x=>({...x}));S.entries=LS.get('ac_e',[]);LS.set('ac_p',S.products);
   addEventListener('storage',()=>{S.products=LS.get('ac_p',S.products);S.entries=LS.get('ac_e',S.entries);render()});
  },
@@ -136,10 +136,10 @@ async function fbInit(){
  const B='https://www.gstatic.com/firebasejs/10.12.2/',A=await import(B+'firebase-app.js');F=await import(B+'firebase-firestore.js');
  db=F.initializeFirestore(A.initializeApp(FB),{localCache:F.persistentLocalCache({tabManager:F.persistentMultipleTabManager()})});
  let seeded=false;
- await new Promise(res=>{let first=true;F.onSnapshot(F.collection(db,'products'),s=>{
+ await new Promise((res,rej)=>{let first=true;F.onSnapshot(F.collection(db,'products'),s=>{
   if(s.empty&&!s.metadata.fromCache&&!seeded){seeded=true;const b=F.writeBatch(db);SEED.forEach(p=>b.set(F.doc(db,'products',p.barcode),p));b.commit()}
-  S.products=s.docs.map(d=>d.data()).sort((a,b)=>a.name.localeCompare(b.name));if(first){first=false;res()}else render()})});
- F.onSnapshot(F.query(F.collection(db,'counts'),F.orderBy('ts','desc')),s=>{S.entries=s.docs.map(d=>d.data());render()});
+  S.products=s.docs.map(d=>d.data()).sort((a,b)=>a.name.localeCompare(b.name));if(first){first=false;res()}else render()},rej)});
+ F.onSnapshot(F.query(F.collection(db,'counts'),F.orderBy('ts','desc')),s=>{S.entries=s.docs.map(d=>d.data());render()},e=>toast('خطأ في قراءة الجرد: '+(e.code||e.message),'err'));
 }
 /* ---------- أدوات ---------- */
 function toast(msg,type,act,fn){const t=document.createElement('div');t.className='toast '+(type||'');t.innerHTML='<span>'+esc(msg)+'</span>'+(act?'<button>'+act+'</button>':'');if(fn)t.querySelector('button').onclick=()=>{fn();t.remove()};$('#toastBox').append(t);setTimeout(()=>t.remove(),4500)}
@@ -214,13 +214,22 @@ $('#lbl').onclick=()=>printMenu();
 /* ---------- استيراد Excel / CSV ---------- */
 $('#imp').onclick=()=>$('#file').click();
 $('#file').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
- try{const wb=XLSX.read(await f.arrayBuffer(),{type:'array',raw:true}),rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:true,defval:''}).filter(r=>r.some(c=>String(c).trim()));
-  const h=(rows[0]||[]).map(x=>String(x).toLowerCase()),b=h.findIndex(x=>/باركود|بار كود|كود|code|barcode|sku/.test(x)),n=h.findIndex(x=>/اسم|صنف|منتج|بيان|name|item|desc/.test(x));
-  let bi=0,ni=1,st=0;if(b>=0&&n>=0&&b!==n){bi=b;ni=n;st=1}else if(!/^\d+$/.test(String(rows[0]?.[0]).trim()))st=1;
+ try{const wb=XLSX.read(await f.arrayBuffer(),{type:'array',raw:true});
+  const norm=x=>String(x??'').replace(/\ufeff/g,'').toLowerCase().replace(/\s+/g,' ').trim();
+  const BC=/^(item|item no\.?|item #|item code|item id|barcode|bar code|code|sku|upc|ean|باركود|بار كود|الباركود|كود|الكود|كود الصنف|رقم الصنف)$/;
+  const NM1=/^(description|item description|desc\.?|name|item name|product name|product|اسم المنتج|اسم الصنف|الوصف|وصف|بيان|البيان|المنتج|الصنف|اسم)$/,NM2=/description|desc|name|اسم|وصف|بيان|منتج/;
+  const sheets=wb.SheetNames.map(s=>({s,rows:XLSX.utils.sheet_to_json(wb.Sheets[s],{header:1,raw:true,defval:''}).filter(r=>r.some(c=>String(c).trim()))}));
+  let hit=null;
+  for(const sh of sheets){if(hit)break;for(let i=0;i<Math.min(20,sh.rows.length)&&!hit;i++){const h=sh.rows[i].map(norm),b=h.findIndex(x=>BC.test(x));if(b<0)continue;let n=h.findIndex((x,j)=>j!==b&&NM1.test(x));if(n<0)n=h.findIndex((x,j)=>j!==b&&NM2.test(x));if(n>=0)hit={rows:sh.rows,s:sh.s,b,n,st:i+1,how:'h'}}}
+  if(!hit){const sh=sheets[0]||{rows:[],s:''},smp=sh.rows.slice(0,50),cols=Math.max(0,...smp.map(r=>r.length));let best=-1,bc=0,bn=-1,bt=0;
+   for(let j=0;j<cols;j++){const v=smp.map(r=>String(r[j]??'').trim()).filter(Boolean),codes=v.filter(x=>/^\d{8,}(\.0+)?$/.test(x)).length,txt=v.filter(x=>/[A-Za-z\u0600-\u06FF]{3,}/.test(x)).length;if(codes>bc){bc=codes;best=j}if(txt>bt){bt=txt;bn=j}}
+   if(best>=0&&bn>=0&&best!==bn&&bc>=smp.length*.5){const s0=sh.rows.findIndex(r=>/^\d{8,}/.test(String(r[best]).trim()));hit={rows:sh.rows,s:sh.s,b:best,n:bn,st:Math.max(0,s0),how:'c'}}}
+  if(!hit){dlg(`<h2>📥 استيراد المنتجات</h2><p>لم أجد عمودي <b>Item</b> (الباركود) و<b>Description</b> (الاسم) في الملف. تأكد من وجود صف عناوين بهذين الاسمين.</p><button class='btn ghost wide' id='n'>حسنًا</button>`).querySelector('#n').onclick=()=>$('#dlg').hidden=true;return}
+  const rows=hit.rows,bi=hit.b,ni=hit.n,st=hit.st;
   const map=new Map();let bad=0,dup=0;
-  rows.slice(st).forEach(r=>{let c=r[bi];c=typeof c==='number'?String(Math.round(c)):String(c).replace(/\s/g,'');const nm=String(r[ni]).trim();if(!c||!nm||/e\+/i.test(c)){bad++;return}if(map.has(c))dup++;map.set(c,{barcode:c,name:nm})});
+  rows.slice(st).forEach(r=>{let c=r[bi];c=typeof c==='number'?String(Math.round(c)):String(c).replace(/\s/g,'').replace(/\.0+$/,'');const nm=String(r[ni]).trim();if(!c||!nm||/e\+/i.test(c)){bad++;return}if(map.has(c))dup++;map.set(c,{barcode:c,name:nm})});
   const all=[...map.values()],nw=all.filter(p=>!find(p.barcode)),up=all.filter(p=>{const o=find(p.barcode);return o&&o.name!==p.name}),go=[...nw,...up];
-  const bx=dlg(`<h2>📥 استيراد المنتجات</h2><div class="mut" style="margin-bottom:10px">${esc(f.name)} — ${rows.length-st} صف</div><div class="stats"><div class="stat"><b>${nw.length}</b><span>منتج جديد</span></div><div class="stat"><b>${up.length}</b><span>تحديث اسم</span></div><div class="stat"><b>${bad}</b><span>صف مرفوض</span></div></div>${dup?`<div class="mut">تم دمج ${dup} باركود مكرر داخل الملف.</div>`:''}${nw.slice(0,4).map(p=>`<div class="item"><div class="t">${esc(p.name)}<small>${esc(p.barcode)}</small></div></div>`).join('')}${go.length?'':'<p>لا يوجد جديد للاستيراد. تأكد أن العمود الأول للباركود والثاني للاسم.</p>'}<div class="row" style="margin-top:12px">${go.length?`<button class="btn ok" id="y">استيراد (${go.length})</button>`:''}<button class="btn ghost" id="n">إلغاء</button></div>`);
+  const bx=dlg(`<h2>📥 استيراد المنتجات</h2><div class="mut" style="margin-bottom:10px">${esc(f.name)} — ${rows.length-st} صف<br>الشيت «${esc(hit.s)}» · الباركود: عمود ${XLSX.utils.encode_col(bi)} · الاسم: عمود ${XLSX.utils.encode_col(ni)}${hit.how==='c'?' (اكتشفتهما من المحتوى)':''}</div><div class="stats"><div class="stat"><b>${nw.length}</b><span>منتج جديد</span></div><div class="stat"><b>${up.length}</b><span>تحديث اسم</span></div><div class="stat"><b>${bad}</b><span>صف مرفوض</span></div></div>${dup?`<div class="mut">تم دمج ${dup} باركود مكرر داخل الملف.</div>`:''}${nw.slice(0,4).map(p=>`<div class="item"><div class="t">${esc(p.name)}<small>${esc(p.barcode)}</small></div></div>`).join('')}${go.length?'':'<p>لا يوجد جديد للاستيراد. تأكد أن العمود الأول للباركود والثاني للاسم.</p>'}<div class="row" style="margin-top:12px">${go.length?`<button class="btn ok" id="y">استيراد (${go.length})</button>`:''}<button class="btn ghost" id="n">إلغاء</button></div>`);
   bx.querySelector('#n').onclick=()=>$('#dlg').hidden=true;
   const y=bx.querySelector('#y');if(y)y.onclick=async()=>{y.disabled=true;y.textContent='جارٍ الاستيراد…';await store.bulkP(go);$('#dlg').hidden=true;toast('تم استيراد '+go.length+' منتج');render()}
  }catch(err){console.error(err);toast('تعذر قراءة الملف — استخدم xlsx أو csv','err')}};
@@ -230,7 +239,7 @@ function renderW(){$('#recent').innerHTML=S.entries.slice(0,12).map(e=>`<div cla
 $('#recent').onclick=e=>{const b=e.target.closest('[data-e]');if(b)entryDlg(b.dataset.e)};
 function render(){renderW();renderD();renderA()}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;['w','d','a'].forEach(x=>$('#'+x).hidden=x!==tab);document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));scrollTo(0,0)});
-store.init().then(()=>{$('#mode').textContent=cloud?'🟢 متصل · مزامنة فورية':'💾 نسخة تجريبية محلية';render()});
+store.init().then(()=>{$('#mode').textContent=cloud?'🟢 متصل · مزامنة فورية':FB?'⚠️ فشل الاتصال: '+window.fbErr:window.FB_CONFIG===undefined?'💾 محلي — ملف firebase-config.js فيه خطأ أو غير موجود':'💾 محلي — لم يتم ربط Firebase';render()});
 if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
 </body>
