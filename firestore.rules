@@ -1,0 +1,9 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // قواعد مبسطة للاستخدام الداخلي: أي شخص معه رابط الموقع يقدر يقرأ ويكتب.
+    // لو حبيت تأمّنها لاحقًا فعّل Firebase Authentication وغيّر الشرط إلى: if request.auth != null;
+    match /products/{id} { allow read, write: if true; }
+    match /counts/{id}   { allow read, write: if true; }
+  }
+}
