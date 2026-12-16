@@ -1,14 +1,8 @@
-// الصق إعدادات Firebase هنا بدل null (الخطوة 9 في README).
-// طول ما القيمة null التطبيق بيشتغل بوضع تجريبي محلي (البيانات على الجهاز فقط).
-window.FB_CONFIG = null;
-
-/* مثال بعد اللصق:
 window.FB_CONFIG = {
-  apiKey: "AIza...",
-  authDomain: "your-project.firebaseapp.com",
-  projectId: "your-project",
-  storageBucket: "your-project.appspot.com",
-  messagingSenderId: "123456789",
-  appId: "1:123456789:web:abcdef"
+  apiKey: "AIzaSyCDcE66HZF8Ks-DEnIatdqT7e9Bg0MSm9A",
+  authDomain: "acrow-inventory.firebaseapp.com",
+  projectId: "acrow-inventory",
+  storageBucket: "acrow-inventory.firebasestorage.app",
+  messagingSenderId: "1052648192444",
+  appId: "1:1052648192444:web:78c0097a44f19dd15893b9"
 };
-*/
